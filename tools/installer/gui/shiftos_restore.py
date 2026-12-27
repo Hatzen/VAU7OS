@@ -69,7 +69,7 @@ def fetch_shiftos_builds(url: str = SHIFTOS_URL) -> list[ShiftOsBuild]:
 def download_shiftos_build(build: ShiftOsBuild, dest_dir: Path, log, progress) -> Path:
     dest_dir.mkdir(parents=True, exist_ok=True)
     target = dest_dir / build.filename
-    log(f"Lade {build.filename} ...")
+    log(f"Downloading {build.filename} ...")
     ops.download_file(build.url, target, log, progress)
     import hashlib
 
@@ -77,7 +77,7 @@ def download_shiftos_build(build: ShiftOsBuild, dest_dir: Path, log, progress) -
     with open(target, "rb") as f:
         while chunk := f.read(1024 * 1024):
             h.update(chunk)
-    log(f"SHA-256 von {build.filename}: {h.hexdigest()}")
+    log(f"SHA-256 of {build.filename}: {h.hexdigest()}")
     return target
 
 
@@ -85,11 +85,11 @@ def factory_reset_fastboot(serial: str, log) -> None:
     unlocked = ops.vi.get_fastboot_var(serial, "unlocked") == "yes"
     if not unlocked:
         raise ops.OperationError(
-            "Bootloader ist gesperrt: 'fastboot -w' ist dann nicht erlaubt. "
-            "Nutze stattdessen in der Recovery 'Factory data reset'."
+            "Bootloader is locked: 'fastboot -w' is not allowed. "
+            "Use 'Factory data reset' in Recovery instead."
         )
     if ops.run_logged(ops.vi.fastboot_cmd(serial, "-w"), log) != 0:
-        raise ops.OperationError("Werksreset (fastboot -w) fehlgeschlagen.")
+        raise ops.OperationError("Factory reset (fastboot -w) failed.")
 
 
 def sideload_shiftos_ota(serial: str, zip_path: Path, log, progress) -> None:

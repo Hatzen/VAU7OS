@@ -97,8 +97,8 @@ class DeviceInfo:
 
     def summary(self) -> str:
         if self.mode == "none":
-            return "Kein Geraet erkannt"
-        state = {True: "entsperrt", False: "gesperrt", None: "?"}[self.unlocked]
+            return "No device detected"
+        state = {True: "unlocked", False: "locked", None: "?"}[self.unlocked]
         return f"{self.serial} | {self.product or '?'} | {self.mode} | Bootloader {state} | Slot {self.current_slot or '?'}"
 
 
@@ -117,7 +117,7 @@ def run_logged(cmd: list[str], log: LogFn, progress: ProgressFn | None = None, t
     try:
         proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     except FileNotFoundError:
-        log(f"Programm nicht gefunden: {cmd[0]}", "ERROR")
+        log(f"Command not found: {cmd[0]}", "ERROR")
         return 127
     assert proc.stdout is not None
     start = time.time()
@@ -472,31 +472,31 @@ def download_file(url: str, target: Path, log: LogFn, progress: ProgressFn) -> N
                 speed = done / max(now - t0, 0.001) / 1048576
                 frac = done / total if total else None
                 progress(frac, f"{target.name}: {done / 1048576:.0f}/{total / 1048576:.0f} MB ({speed:.1f} MB/s)")
-    progress(1.0, f"{target.name}: fertig")
+    progress(1.0, f"{target.name}: done")
 
 
 def download_vau7os_release(tag: str | None, dest_dir: Path, log: LogFn, progress: ProgressFn) -> dict:
     """Download all release assets and verify them. Returns the release JSON."""
     dest_dir.mkdir(parents=True, exist_ok=True)
-    log(f"Frage GitHub-Release ab ({tag or 'latest'}) ...")
+    log(f"Fetching GitHub release ({tag or 'latest'}) ...")
     release = fetch_release(tag)
-    log(f"Gefunden: {release.get('name')} ({release.get('tag_name')})")
+    log(f"Found: {release.get('name')} ({release.get('tag_name')})")
     assets = {a["name"]: a for a in release.get("assets", [])}
     wanted = [n for n in vi.REQUIRED_ASSETS if n in assets]
     missing = [n for n in vi.REQUIRED_ASSETS if n not in assets and n not in vi.OPTIONAL_ASSETS]
     if missing:
-        raise OperationError("Im Release fehlen Dateien: " + ", ".join(missing))
+        raise OperationError("Missing files in release: " + ", ".join(missing))
     for name in wanted:
         target = dest_dir / name
         size = assets[name]["size"]
         if target.exists() and target.stat().st_size == size and name not in ("SHA256SUMS", "release_flags.json"):
-            log(f"{name}: bereits vorhanden, uebersprungen")
+            log(f"{name}: already present, skipped")
             continue
-        log(f"Lade {name} ({size / 1048576:.1f} MB) ...")
+        log(f"Downloading {name} ({size / 1048576:.1f} MB) ...")
         download_file(assets[name]["browser_download_url"], target, log, progress)
-    log("Pruefe SHA-256-Summen ...")
+    log("Verifying SHA-256 checksums ...")
     if not _capture_installer_call(vi.verify_checksums, log, str(dest_dir)):
-        raise OperationError("SHA-256-Pruefung fehlgeschlagen. Dateien wurden nicht vertraut.")
+        raise OperationError("SHA-256 verification failed. Files are not trusted.")
     return release
 
 
@@ -506,16 +506,16 @@ def download_vau7os_release(tag: str | None, dest_dir: Path, log: LogFn, progres
 def _assert_safe_flash(partition: str) -> None:
     base = re.sub(r"_(a|b)$", "", partition)
     if base in CRITICAL_PARTITIONS or partition not in SAFE_FLASH_PARTITIONS:
-        raise OperationError(f"Sicherheitssperre: Partition '{partition}' darf nicht geschrieben werden.")
+        raise OperationError(f"Safety block: partition '{partition}' may not be written.")
 
 
 def fastboot_flash(serial: str, partition: str, image: Path, log: LogFn) -> None:
     _assert_safe_flash(partition)
     if not image.exists():
-        raise OperationError(f"Datei fehlt: {image}")
+        raise OperationError(f"File missing: {image}")
     rc = run_logged(vi.fastboot_cmd(serial, "flash", partition, str(image)), log)
     if rc != 0:
-        raise OperationError(f"fastboot flash {partition} fehlgeschlagen.")
+        raise OperationError(f"fastboot flash {partition} failed.")
 
 
 def trigger_bootloader_unlock(serial: str, log: LogFn) -> None:
@@ -523,19 +523,19 @@ def trigger_bootloader_unlock(serial: str, log: LogFn) -> None:
     log(out or "")
     if "get_unlock_ability: 1" not in (out or ""):
         raise OperationError(
-            "OEM-Entsperrung ist am Handy nicht aktiv (get_unlock_ability = 0). "
-            "Starte Android, aktiviere Entwickleroptionen -> OEM-Entsperrung und versuche es erneut."
+            "OEM unlocking is not enabled on the phone (get_unlock_ability = 0). "
+            "Boot Android, enable Developer Options -> OEM unlocking, and try again."
         )
     rc = run_logged(vi.fastboot_cmd(serial, "flashing", "unlock"), log)
     if rc != 0:
-        raise OperationError("'fastboot flashing unlock' wurde abgelehnt.")
+        raise OperationError("'fastboot flashing unlock' was rejected.")
 
 
 def flash_recovery_prep(serial: str, work_dir: Path, log: LogFn, enroll_avb_key: bool = True) -> None:
     """Flash USB-enabled boot images so Recovery can talk ADB, then reboot to Recovery."""
     info = inspect_device(serial)
     if info.unlocked is not True:
-        raise OperationError("Bootloader muss entsperrt sein.")
+        raise OperationError("Bootloader must be unlocked.")
     slot = info.current_slot or "a"
     for part, name in (
         (f"boot_{slot}", "boot-usb-debug.img"),
@@ -548,7 +548,7 @@ def flash_recovery_prep(serial: str, work_dir: Path, log: LogFn, enroll_avb_key:
         if key.exists():
             fastboot_flash(serial, "avb_custom_key", key, log)
     if run_logged(vi.fastboot_cmd(serial, "reboot", "recovery"), log) != 0:
-        raise OperationError("Neustart in die Recovery fehlgeschlagen.")
+        raise OperationError("Reboot into recovery failed.")
 
 
 def flash_uninstall_recovery_prep(serial: str, rom_zip: Path, work_dir: Path, log: LogFn) -> None:
@@ -597,14 +597,14 @@ def wait_for_adb_mode(serial: str, wanted: str, timeout_s: int, log: LogFn) -> b
 
 def sideload_zip(serial: str, zip_path: Path, log: LogFn, progress: ProgressFn) -> None:
     if not zip_path.exists():
-        raise OperationError(f"Datei fehlt: {zip_path}")
+        raise OperationError(f"File missing: {zip_path}")
     if not wait_for_adb_mode(serial, "sideload", 5, log):
         raise OperationError(
-            "Das Handy wartet nicht im Sideload-Modus. In der Recovery: 'Apply update' -> 'Apply from ADB'."
+            "Phone is not waiting in sideload mode. In Recovery select: 'Apply update' -> 'Apply from ADB'."
         )
     rc = run_logged(vi.adb_cmd(serial, "sideload", str(zip_path)), log, progress)
     if rc != 0:
-        raise OperationError("adb sideload fehlgeschlagen.")
+        raise OperationError("adb sideload failed.")
 
 
 def restore_slot_production_boot(serial: str, slot: str, work_dir: Path, log: LogFn) -> None:
@@ -639,9 +639,9 @@ def erase_avb_custom_key(serial: str, log: LogFn) -> None:
 
 def ram_boot_test(serial: str, boot_img: Path, log: LogFn) -> None:
     if not boot_img.exists():
-        raise OperationError(f"Datei fehlt: {boot_img}")
+        raise OperationError(f"File missing: {boot_img}")
     if run_logged(vi.fastboot_cmd(serial, "boot", str(boot_img)), log, timeout=120) != 0:
-        raise OperationError("RAM-Boot fehlgeschlagen (Bootloader entsperrt?).")
+        raise OperationError("RAM boot failed (is the bootloader unlocked?).")
 
 
 # --------------------------------------------------------------------------- lock audit
@@ -657,16 +657,16 @@ def run_prelock_audit(serial: str, work_dir: Path, log: LogFn) -> list[tuple[str
 
     product = vi.get_fastboot_var(serial, "product")
     unlocked = vi.get_fastboot_var(serial, "unlocked")
-    add("Geraet & Bootloader-Status", product == EXPECTED_PRODUCT and unlocked == "yes",
+    add("Device & bootloader state", product == EXPECTED_PRODUCT and unlocked == "yes",
         f"product={product}, unlocked={unlocked}")
 
     supported, reason = vi.read_release_flags(str(work_dir))
-    add("Release erlaubt geschlossenen Bootloader", supported,
+    add("Release allows locked bootloader", supported,
         "locked_bootloader_supported=true" if supported else (reason or "locked_bootloader_supported=false"))
 
     rc, out = vi.run_cmd(vi.fastboot_cmd(serial, "flashing", "get_unlock_ability"))
-    add("Notfall-Entsperrung moeglich (get_unlock_ability)", "get_unlock_ability: 1" in (out or ""),
-        "1" if "get_unlock_ability: 1" in (out or "") else "0 - NICHT sperren!")
+    add("Emergency re-unlock allowed (get_unlock_ability)", "get_unlock_ability: 1" in (out or ""),
+        "1" if "get_unlock_ability: 1" in (out or "") else "0 - DO NOT lock!")
 
     rc, oem = vi.run_cmd(vi.fastboot_cmd(serial, "oem", "device-info"))
     dev = vi.parse_device_rollback_indices(oem or "")
@@ -674,15 +674,15 @@ def run_prelock_audit(serial: str, work_dir: Path, log: LogFn) -> list[tuple[str
         img0 = vi.read_avb_rollback_index(work_dir / "vbmeta.img")
         img2 = vi.read_avb_rollback_index(work_dir / "vbmeta_system.img")
         ok = dev.get(0, 0) <= img0 and dev.get(2, 0) <= img2
-        add("Anti-Rollback-Index", ok, f"Geraet {dev.get(0, 0)}/{dev.get(2, 0)} <= Image {img0}/{img2}")
+        add("Anti-rollback index", ok, f"Device {dev.get(0, 0)}/{dev.get(2, 0)} <= Image {img0}/{img2}")
     except (OSError, ValueError) as exc:
-        add("Anti-Rollback-Index", False, str(exc))
+        add("Anti-rollback index", False, str(exc))
 
     ok_payload = True
-    detail = "boot/vendor_boot/dtbo/vbmeta/vbmeta_system stimmen mit dem OTA ueberein"
+    detail = "boot/vendor_boot/dtbo/vbmeta/vbmeta_system match the OTA payload"
     try:
         if eoi is None:
-            raise OperationError("extract_ota_images.py nicht gefunden")
+            raise OperationError("extract_ota_images.py not found")
         with tempfile.TemporaryDirectory() as tmp:
             extracted = eoi.extract_partitions(
                 work_dir / "vau7os_otter-ota.zip", Path(tmp),
@@ -692,21 +692,21 @@ def run_prelock_audit(serial: str, work_dir: Path, log: LogFn) -> list[tuple[str
                 local = work_dir / f"{part}.img"
                 h = hashlib.sha256(local.read_bytes()).hexdigest() if local.exists() else ""
                 if h != sha:
-                    ok_payload, detail = False, f"{part}.img weicht vom OTA ab"
+                    ok_payload, detail = False, f"{part}.img does not match the OTA"
                     break
     except Exception as exc:  # noqa: BLE001 - shown to user
         ok_payload, detail = False, str(exc)
-    add("Images passen zum OTA (payload.bin)", ok_payload, detail)
+    add("Images match OTA (payload.bin)", ok_payload, detail)
 
     key = work_dir / "avb_custom_key.bin"
-    add("Eigener AVB-Schluessel vorhanden", key.exists(),
-        vi.avb_key_fingerprint(str(key)) if key.exists() else "avb_custom_key.bin fehlt")
+    add("Custom AVB key present", key.exists(),
+        vi.avb_key_fingerprint(str(key)) if key.exists() else "avb_custom_key.bin missing")
 
     slot_a = vi.get_fastboot_var(serial, "slot-successful:a")
     slot_b = vi.get_fastboot_var(serial, "slot-successful:b")
     # Informational only: slot-successful flags reset after sideloads and are not a safe hard gate.
-    add("Aktiver Slot erfolgreich gebootet (Info)", True,
-        f"slot a={slot_a}, slot b={slot_b}. Beide Slots sollten das gleiche VAU7OS tragen.")
+    add("Active slot booted successfully (info)", True,
+        f"slot a={slot_a}, slot b={slot_b}. Both slots should carry the same VAU7OS release.")
     return rows
 
 
@@ -714,15 +714,15 @@ def execute_gated_lock(serial: str, work_dir: Path, log: LogFn) -> str:
     rows = run_prelock_audit(serial, work_dir, log)
     failed = [r for r in rows if not r[1]]
     if failed:
-        raise OperationError("Sicherheitspruefung nicht bestanden: " + ", ".join(r[0] for r in failed))
+        raise OperationError("Pre-lock safety check failed: " + ", ".join(r[0] for r in failed))
     key = work_dir / "avb_custom_key.bin"
     fastboot_flash(serial, "avb_custom_key", key, log)
-    log("Loesche Nutzerdaten und Metadaten (fastboot -w) vor dem Sperren ...")
+    log("Erasing user data and metadata (fastboot -w) before locking ...")
     if run_logged(vi.fastboot_cmd(serial, "-w"), log) != 0:
-        raise OperationError("'fastboot -w' fehlgeschlagen. Es wurde NICHT gesperrt.")
-    log("Loese 'fastboot flashing lock' aus - am Handy mit Lautstaerke + Power bestaetigen.")
+        raise OperationError("'fastboot -w' failed. Bootloader was NOT locked.")
+    log("Triggering 'fastboot flashing lock' — confirm on phone with Volume + Power.")
     if run_logged(vi.fastboot_cmd(serial, "flashing", "lock"), log) != 0:
-        raise OperationError("'fastboot flashing lock' wurde abgelehnt.")
+        raise OperationError("'fastboot flashing lock' was rejected.")
     return vi.avb_key_fingerprint(str(key))
 
 def _measure_path(path: Path) -> tuple[int, int]:
@@ -830,15 +830,15 @@ def ensure_fastboot(preferred_serial: str | None, log: LogFn, timeout_s: int = 9
         if info.mode == "fastboot":
             return info
         if info.mode in ("adb", "recovery") and not asked:
-            log(f"Geraet {info.serial} ist im Modus '{info.mode}', starte in den Bootloader neu ...")
+            log(f"Device {info.serial} is in '{info.mode}' mode, rebooting to bootloader ...")
             run_logged(vi.adb_cmd(info.serial, "reboot", "bootloader"), log)
             asked = True
         elif info.mode == "sideload":
-            raise OperationError("Das Handy wartet im Sideload-Modus. In der Recovery 'Advanced' -> 'Reboot to bootloader' waehlen.")
+            raise OperationError("Phone is waiting in sideload mode. In Recovery choose 'Advanced' -> 'Reboot to bootloader'.")
         elif info.mode == "none" and info.driver_hint:
             raise OperationError(info.driver_hint)
         time.sleep(3)
     raise OperationError(
-        "Kein Geraet im Fastboot-Modus gefunden. Handy ausschalten, Power + Lauter halten, USB-Kabel pruefen "
-        "(unter Windows ggf. Treiber installieren, siehe Schritt 1)."
+        "No device found in Fastboot mode. Power off the phone, hold Power + Volume Up, check the USB cable "
+        "(on Windows install the Google USB Driver if needed, see Step 1)."
     )

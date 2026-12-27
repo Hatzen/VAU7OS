@@ -243,21 +243,21 @@ def build_sd_provisioning_bundle(
         dest = target_dir / Path(extra).name
         dest.write_bytes(Path(extra).read_bytes())
         copied.append(dest)
-        log(f"Kopiert: {dest.name}")
+        log(f"Copied: {dest.name}")
 
     sums = [f"{sha256_file(bundle)}  {bundle.name}"] + [f"{sha256_file(c)}  {c.name}" for c in copied]
     (target_dir / "SHA256SUMS").write_text("\n".join(sums) + "\n", encoding="utf-8")
 
     (target_dir / "README_CUSTOMOTTER_IMPORT.txt").write_text(
-        "VAU7OS Provisioning-Bundle\n"
+        "VAU7OS Provisioning Bundle\n"
         "===========================\n"
-        "1. SD-Karte (oder Ordner) in das SHIFTphone 8 mit VAU7OS einlegen.\n"
-        "2. CustomOtterControl oeffnen -> SD-Karten-Import / Provisioning waehlen.\n"
-        "3. vau7os_bundle.zip auswaehlen. Die App prueft jede Datei gegen die SHA-256-Summen\n"
-        "   in manifest.json, bevor Apps installiert oder Dateien kopiert werden.\n"
-        "4. Als 'mandatory' markierte Apps werden als Pflicht-Update behandelt.\n"
-        f"\nBundle: {bundle_name}\nApps: {len(apps_manifest)}  Dateien: {len(files_manifest)}\n",
+        "1. Insert the SD card (or copy the folder) into the SHIFTphone 8 running VAU7OS.\n"
+        "2. Open CustomOtterControl -> choose SD Card Import / Provisioning.\n"
+        "3. Select vau7os_bundle.zip. The app verifies every file against the SHA-256 checksums\n"
+        "   in manifest.json before installing apps or copying files.\n"
+        "4. Apps marked 'mandatory' are treated as required updates.\n"
+        f"\nBundle: {bundle_name}\nApps: {len(apps_manifest)}  Files: {len(files_manifest)}\n",
         encoding="utf-8",
     )
-    log(f"Bundle fertig: {bundle} ({bundle.stat().st_size} Bytes)")
+    log(f"Bundle ready: {bundle} ({bundle.stat().st_size} bytes)")
     return bundle
