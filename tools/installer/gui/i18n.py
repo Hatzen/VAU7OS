@@ -474,6 +474,20 @@ STRINGS: dict[str, dict[str, str]] = {
         "sd_add_dir": "Add Folder...",
         "sd_build": "Build Bundle",
         "sd_done": "Bundle created:\n{path}\n\nSafely eject the SD card and import it inside CustomOtterControl.",
+        "sd_ota_card": "Offline System Update (OS OTA on SD Card)",
+        "sd_ota_desc": (
+            "Stage a signed vau7os_otter-ota.zip under <SD>/vau7os/ota/ (with SHA256SUMS & metadata). "
+            "Insert the SD card into the phone and install offline via CustomOtterControl -> Updates -> OS Update (OTA)."
+        ),
+        "sd_ota_none": "No OS OTA selected.",
+        "sd_ota_pick": "Pick Local OTA ZIP...",
+        "sd_ota_dl": "Download Latest OTA",
+        "sd_ota_clear": "Clear OTA",
+        "sd_ota_copy_only": "Copy OS OTA to SD Card",
+        "sd_ota_done": "OS OTA staged on SD card:\n{path}\n\nInsert the SD card and open CustomOtterControl -> Updates -> OS Update (OTA).",
+        "sd_ota_invalid": "Invalid OTA ZIP:\n{err}",
+        "sd_ota_missing": "Please select or download an OS OTA ZIP first.",
+        "sd_build_ota_also": "Also copy selected OS OTA to <SD>/vau7os/ota/",
         "sd_pkg_prompt": "Android package ID (e.g. de.hartz.software.customottercontrol):",
         "sd_mandatory_prompt": "Mark this APK as a mandatory update?",
         "sd_target_prompt": "Absolute path on phone (e.g. /storage/emulated/0/Documents/VAU7OS/file.pdf):",
@@ -957,6 +971,20 @@ STRINGS: dict[str, dict[str, str]] = {
         "sd_add_dir": "Ordner hinzufügen...",
         "sd_build": "Bundle erstellen",
         "sd_done": "Bundle erstellt:\n{path}\n\nSD-Karte sicher auswerfen und in CustomOtterControl importieren.",
+        "sd_ota_card": "Offline-Systemupdate (OS-OTA auf SD-Karte)",
+        "sd_ota_desc": (
+            "Speichert eine signierte vau7os_otter-ota.zip unter <SD>/vau7os/ota/ (inkl. SHA256SUMS & Metadaten). "
+            "SD-Karte ins Handy einlegen und offline über CustomOtterControl -> Updates -> OS-Update (OTA) installieren."
+        ),
+        "sd_ota_none": "Kein OS-OTA ausgewählt.",
+        "sd_ota_pick": "Lokale OTA-ZIP wählen...",
+        "sd_ota_dl": "Neueste OTA laden",
+        "sd_ota_clear": "OTA entfernen",
+        "sd_ota_copy_only": "Nur OS-OTA auf SD-Karte kopieren",
+        "sd_ota_done": "OS-OTA auf SD-Karte gespeichert:\n{path}\n\nSD-Karte einlegen und in CustomOtterControl -> Updates -> OS-Update (OTA) starten.",
+        "sd_ota_invalid": "Ungültige OTA-ZIP:\n{err}",
+        "sd_ota_missing": "Bitte zuerst eine OS-OTA-ZIP auswählen oder herunterladen.",
+        "sd_build_ota_also": "Ausgewählte OS-OTA ebenfalls nach <SD>/vau7os/ota/ kopieren",
         "sd_pkg_prompt": "Android-Paketname (z.B. de.hartz.software.customottercontrol):",
         "sd_mandatory_prompt": "Diese App als Pflicht-Update (mandatory) markieren?",
         "sd_target_prompt": "Absoluter Zielpfad auf dem Handy (z.B. /storage/emulated/0/Documents/VAU7OS/datei.pdf):",

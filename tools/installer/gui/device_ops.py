@@ -450,7 +450,19 @@ def _http_json(url: str) -> dict:
 
 def fetch_release(tag: str | None = None) -> dict:
     base = f"https://api.github.com/repos/{vi.GITHUB_REPO}/releases"
-    return _http_json(f"{base}/tags/{tag}" if tag else f"{base}/latest")
+    if tag:
+        return _http_json(f"{base}/tags/{tag}")
+    try:
+        return _http_json(f"{base}/latest")
+    except urllib.error.HTTPError as exc:
+        if exc.code != 404:
+            raise
+        rels = _http_json(base)
+        if isinstance(rels, list):
+            chosen = next((r for r in rels if not r.get("draft")), None)
+            if chosen is not None:
+                return chosen
+        raise OperationError(f"No published releases found for {vi.GITHUB_REPO}.") from exc
 
 
 def download_file(url: str, target: Path, log: LogFn, progress: ProgressFn) -> None:
@@ -497,6 +509,19 @@ def download_vau7os_release(tag: str | None, dest_dir: Path, log: LogFn, progres
     log("Verifying SHA-256 checksums ...")
     if not _capture_installer_call(vi.verify_checksums, log, str(dest_dir)):
         raise OperationError("SHA-256 verification failed. Files are not trusted.")
+    flags_path = dest_dir / "release_flags.json"
+    semi_tested = bool(release.get("prerelease"))
+    status_note = ""
+    if flags_path.is_file():
+        try:
+            flags = json.loads(flags_path.read_text(encoding="utf-8"))
+            semi_tested = semi_tested or bool(flags.get("semi_tested"))
+            status_note = str(flags.get("status_note", "")).strip()
+        except Exception:  # noqa: BLE001
+            pass
+    if semi_tested:
+        msg = "Semi-tested preview release — " + (status_note or "verify carefully before locking bootloader.")
+        log(msg, "WARN")
     return release
 
 

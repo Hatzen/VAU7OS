@@ -30,7 +30,7 @@ PIPELINE_DIR = Path(__file__).resolve().parent.parent / "pipeline"
 if PIPELINE_DIR.is_dir():
     sys.path.insert(0, str(PIPELINE_DIR))
 
-VERSION = "3.1.0"
+VERSION = "3.2.0"
 LOCKED_BOOTLOADER_SUPPORTED = True
 GITHUB_REPO = "Hatzen/VAU7OS"
 EXPECTED_PRODUCT = "otter"
@@ -143,8 +143,25 @@ def get_release_info(tag: str | None, use_latest: bool) -> dict:
     try:
         with urllib.request.urlopen(req, timeout=30) as resp:
             data = json.loads(resp.read().decode("utf-8"))
-            print(f"    -> Discovered Release: {data['name']} ({data['tag_name']})")
+            tag_label = "[PRE-RELEASE / SEMI-TESTED] " if data.get("prerelease") else ""
+            print(f"    -> Discovered Release: {tag_label}{data['name']} ({data['tag_name']})")
             return data
+    except urllib.error.HTTPError as exc:
+        if use_latest and exc.code == 404:
+            fallback_url = f"https://api.github.com/repos/{GITHUB_REPO}/releases"
+            print(f"    -> No stable release yet (404); checking pre-releases ({fallback_url})...")
+            fb_req = urllib.request.Request(fallback_url, headers={"User-Agent": "VAU7OS-Installer"})
+            with urllib.request.urlopen(fb_req, timeout=30) as resp:
+                rels = json.loads(resp.read().decode("utf-8"))
+            data = next((r for r in rels if not r.get("draft")), None)
+            if data is None:
+                print("[ERROR] No published releases found.")
+                sys.exit(1)
+            tag_label = "[PRE-RELEASE / SEMI-TESTED] " if data.get("prerelease") else ""
+            print(f"    -> Discovered Release: {tag_label}{data['name']} ({data['tag_name']})")
+            return data
+        print(f"[ERROR] Failed to fetch release metadata: {exc}")
+        sys.exit(1)
     except Exception as exc:
         print(f"[ERROR] Failed to fetch release metadata: {exc}")
         sys.exit(1)

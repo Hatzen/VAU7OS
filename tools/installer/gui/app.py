@@ -108,6 +108,14 @@ class Vau7OsInstallerApp(tk.Tk):
         self.sd_target = tk.StringVar()
         self.sd_name = tk.StringVar(value="VAU7OS Provisioning Bundle")
         self.sd_copy_key = tk.BooleanVar(value=True)
+        self.sd_ota_include = tk.BooleanVar(value=True)
+        self.sd_ota_path: Path | None = None
+        default_ota = Path(self.work_dir.get()) / "vau7os_otter-ota.zip"
+        if default_ota.is_file():
+            self.sd_ota_path = default_ota
+        self.sd_ota_label_var = tk.StringVar(
+            value=str(self.sd_ota_path) if self.sd_ota_path else ""
+        )
         self.gloss_query = tk.StringVar()
 
         self.root_container: ttk.Frame | None = None
@@ -1484,6 +1492,29 @@ class Vau7OsInstallerApp(tk.Tk):
             activeforeground=TEXT,
         ).pack(anchor="w")
 
+        ota_card = card(sf.inner, self._t("sd_ota_card"))
+        paragraph(ota_card, self._t("sd_ota_desc"), muted=True)
+        self.sd_ota_lbl = colored_label(
+            ota_card,
+            self.sd_ota_label_var.get() or self._t("sd_ota_none"),
+            OK if self.sd_ota_path else MUTED,
+        )
+        tk.Checkbutton(
+            ota_card,
+            text=self._t("sd_build_ota_also"),
+            variable=self.sd_ota_include,
+            bg=CARD,
+            fg=TEXT,
+            selectcolor=BG,
+            activebackground=CARD,
+            activeforeground=TEXT,
+        ).pack(anchor="w")
+        ro = self.button_row(ota_card)
+        ttk.Button(ro, text=self._t("sd_ota_pick"), command=self.pick_sd_ota).pack(side="left")
+        self.action(ro, self._t("sd_ota_dl"), self.do_download_sd_ota).pack(side="left", padx=6)
+        ttk.Button(ro, text=self._t("sd_ota_clear"), command=self.clear_sd_ota).pack(side="left")
+        self.action(ro, self._t("sd_ota_copy_only"), self.do_stage_sd_ota_only, "Accent.TButton").pack(side="right")
+
         packs = card(sf.inner, self._t("sd_packs_card"))
         paragraph(packs, self._t("sd_packs_desc"), muted=True)
         paragraph(packs, self._t("sd_packs_model_note"), muted=True)
@@ -1614,22 +1645,95 @@ class Vau7OsInstallerApp(tk.Tk):
 
         self.run_task("sd_prep", f"{display_name} ({repo})", fn, done)
 
+    def _set_sd_ota(self, path: Path | None) -> None:
+        self.sd_ota_path = path
+        if path is not None:
+            self.sd_ota_label_var.set(str(path))
+            self.sd_ota_lbl.configure(text=str(path), fg=OK)
+        else:
+            self.sd_ota_label_var.set("")
+            self.sd_ota_lbl.configure(text=self._t("sd_ota_none"), fg=MUTED)
+
+    def pick_sd_ota(self) -> None:
+        path = filedialog.askopenfilename(filetypes=[("VAU7OS OTA ZIP", "*.zip")])
+        if not path:
+            return
+        try:
+            meta = sd_preparer.inspect_ota_zip(Path(path))
+        except Exception as exc:  # noqa: BLE001
+            messagebox.showerror("OTA", self._t("sd_ota_invalid", err=exc))
+            return
+        self._set_sd_ota(Path(path))
+        self.logs.append(
+            "sd_prep",
+            f"Selected OS OTA: {meta['filename']} ({meta['size'] / (1024 * 1024):.1f} MB, patch={meta['security_patch'] or '?'})",
+        )
+
+    def clear_sd_ota(self) -> None:
+        self._set_sd_ota(None)
+
+    def do_download_sd_ota(self) -> None:
+        dest = self.work()
+
+        def fn(log, progress):
+            return sd_preparer.download_latest_ota_for_sd(dest, log, progress)
+
+        def done(ota_path: Path):
+            self._set_sd_ota(ota_path)
+            messagebox.showinfo("OK", str(ota_path))
+
+        self.run_task("sd_prep", self._t("sd_ota_dl"), fn, done)
+
+    def do_stage_sd_ota_only(self) -> None:
+        target = self.sd_target.get().strip()
+        if not target:
+            messagebox.showwarning("SD", self._t("sd_missing_target"))
+            return
+        if self.sd_ota_path is None:
+            messagebox.showwarning("OTA", self._t("sd_ota_missing"))
+            return
+        ota_path = self.sd_ota_path
+
+        def fn(log, progress):
+            return sd_preparer.stage_os_ota_to_sd(Path(target), ota_path, log, progress)
+
+        self.run_task(
+            "sd_prep",
+            self._t("sd_ota_copy_only"),
+            fn,
+            lambda p: messagebox.showinfo("OK", self._t("sd_ota_done", path=p)),
+        )
+
     def do_build_sd(self) -> None:
         target = self.sd_target.get().strip()
         if not target:
             messagebox.showwarning("SD", self._t("sd_missing_target"))
             return
-        if not self.sd_apks and not self.sd_files:
+        include_ota = self.sd_ota_include.get() and self.sd_ota_path is not None
+        has_bundle = bool(self.sd_apks or self.sd_files)
+        if not has_bundle and not include_ota:
             messagebox.showwarning("SD", self._t("sd_empty"))
             return
+        ota_path = self.sd_ota_path
 
         def fn(log, progress):
-            extras = []
-            if self.sd_copy_key.get() and (self.work() / "avb_custom_key.bin").exists():
-                extras.append(self.work() / "avb_custom_key.bin")
-            return sd_preparer.build_sd_provisioning_bundle(
-                Path(target), self.sd_name.get(), self.sd_apks, self.sd_files, log, progress, extras
-            )
+            out_paths = []
+            if has_bundle:
+                extras = []
+                if self.sd_copy_key.get() and (self.work() / "avb_custom_key.bin").exists():
+                    extras.append(self.work() / "avb_custom_key.bin")
+                out_paths.append(
+                    str(
+                        sd_preparer.build_sd_provisioning_bundle(
+                            Path(target), self.sd_name.get(), self.sd_apks, self.sd_files, log, progress, extras
+                        )
+                    )
+                )
+            if include_ota and ota_path is not None:
+                out_paths.append(
+                    str(sd_preparer.stage_os_ota_to_sd(Path(target), ota_path, log, progress))
+                )
+            return "\n".join(out_paths)
 
         self.run_task("sd_prep", self._t("sd_build"), fn, lambda p: messagebox.showinfo("OK", self._t("sd_done", path=p)))
 

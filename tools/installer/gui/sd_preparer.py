@@ -261,3 +261,131 @@ def build_sd_provisioning_bundle(
     )
     log(f"Bundle ready: {bundle} ({bundle.stat().st_size} bytes)")
     return bundle
+
+
+def inspect_ota_zip(ota_zip: Path) -> dict:
+    """Validate an A/B OTA ZIP and extract key metadata from META-INF/com/android/metadata."""
+    if not ota_zip.is_file():
+        raise FileNotFoundError(f"OTA ZIP not found: {ota_zip}")
+    if not zipfile.is_zipfile(ota_zip):
+        raise ValueError(f"Not a valid ZIP archive: {ota_zip.name}")
+    with zipfile.ZipFile(ota_zip, "r") as zf:
+        names = set(zf.namelist())
+        if "payload.bin" not in names or "payload_properties.txt" not in names:
+            raise ValueError(
+                f"{ota_zip.name} is missing payload.bin or payload_properties.txt (not an A/B OTA ZIP)."
+            )
+        pinfo = zf.getinfo("payload.bin")
+        if pinfo.compress_type != zipfile.ZIP_STORED:
+            raise ValueError(
+                f"payload.bin inside {ota_zip.name} must be uncompressed (ZIP_STORED) for UpdateEngine streaming."
+            )
+        meta: dict[str, str] = {}
+        if "META-INF/com/android/metadata" in names:
+            raw_meta = zf.read("META-INF/com/android/metadata").decode("utf-8", errors="ignore")
+            for line in raw_meta.splitlines():
+                if "=" in line:
+                    k, v = line.split("=", 1)
+                    meta[k.strip()] = v.strip()
+        return {
+            "filename": ota_zip.name,
+            "size": ota_zip.stat().st_size,
+            "payload_size": pinfo.file_size,
+            "post_build": meta.get("post-build", ""),
+            "post_timestamp": meta.get("post-timestamp", ""),
+            "post_sdk_level": meta.get("post-sdk-level", ""),
+            "security_patch": meta.get("post-security-patch-level", ""),
+        }
+
+
+def resolve_sd_ota_dir(target_dir: Path) -> Path:
+    """Place staged OTAs under <SD>/vau7os/ota/ (avoiding double vau7os/vau7os)."""
+    if target_dir.name.lower() == "vau7os":
+        return target_dir / "ota"
+    return target_dir / "vau7os" / "ota"
+
+
+def stage_os_ota_to_sd(target_dir: Path, ota_zip: Path, log, progress) -> Path:
+    """Copy a validated A/B OTA ZIP to <target_dir>/vau7os/ota/ with SHA256SUMS and ota_info.json."""
+    meta = inspect_ota_zip(ota_zip)
+    ota_dir = resolve_sd_ota_dir(target_dir)
+    ota_dir.mkdir(parents=True, exist_ok=True)
+    dest = ota_dir / "vau7os_otter-ota.zip"
+    total = max(int(meta["size"]), 1)
+    log(
+        f"Staging OS OTA ({meta['size'] / (1024 * 1024):.1f} MB) -> {dest} "
+        f"[patch={meta['security_patch'] or '?'}, ts={meta['post_timestamp'] or '?'}]"
+    )
+    h = hashlib.sha256()
+    copied = 0
+    with ota_zip.open("rb") as src, dest.open("wb") as out:
+        while True:
+            chunk = src.read(1024 * 1024)
+            if not chunk:
+                break
+            out.write(chunk)
+            h.update(chunk)
+            copied += len(chunk)
+            progress(min(copied / total, 1.0), f"OTA: {copied / (1024 * 1024):.0f}/{total / (1024 * 1024):.0f} MB")
+    digest = h.hexdigest()
+    (ota_dir / "SHA256SUMS").write_text(f"{digest}  {dest.name}\n", encoding="utf-8")
+    info = {
+        "filename": dest.name,
+        "size": meta["size"],
+        "sha256": digest,
+        "post_build": meta["post_build"],
+        "post_timestamp": meta["post_timestamp"],
+        "security_patch": meta["security_patch"],
+        "staged_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    }
+    (ota_dir / "ota_info.json").write_text(json.dumps(info, indent=2) + "\n", encoding="utf-8")
+    progress(1.0, f"{dest.name}: done")
+    log(f"OS OTA ready on SD card: {dest} (sha256={digest[:16]}...)")
+    return dest
+
+
+def download_latest_ota_for_sd(dest_dir: Path, log, progress) -> Path:
+    """Download the latest vau7os_otter-ota.zip (+ SHA256SUMS) from GitHub and verify SHA-256."""
+    from . import device_ops as ops
+
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    release = ops.fetch_release(None)
+    tag = release.get("tag_name", "?")
+    if release.get("prerelease"):
+        log(f"Note: {tag} is a semi-tested pre-release.", "WARN")
+    assets = {a["name"]: a for a in release.get("assets", [])}
+    ota_name = "vau7os_otter-ota.zip"
+    if ota_name not in assets:
+        raise ops.OperationError(f"Release {tag} does not contain {ota_name}.")
+
+    expected_sha = ""
+    if "SHA256SUMS" in assets:
+        sums_path = dest_dir / "SHA256SUMS"
+        ops.download_file(assets["SHA256SUMS"]["browser_download_url"], sums_path, log, progress)
+        for line in sums_path.read_text(encoding="utf-8", errors="ignore").splitlines():
+            parts = line.strip().split()
+            if len(parts) == 2 and parts[1].lstrip("*") == ota_name:
+                expected_sha = parts[0].lower()
+                break
+
+    ota_path = dest_dir / ota_name
+    size = int(assets[ota_name]["size"])
+    if ota_path.is_file() and ota_path.stat().st_size == size and expected_sha:
+        actual = sha256_file(ota_path).lower()
+        if actual == expected_sha:
+            log(f"Cached {ota_name} verified against SHA256SUMS ({tag}).")
+            inspect_ota_zip(ota_path)
+            progress(1.0, ota_name)
+            return ota_path
+
+    log(f"Downloading {ota_name} from {tag} ({size / (1024 * 1024):.1f} MB) ...")
+    ops.download_file(assets[ota_name]["browser_download_url"], ota_path, log, progress)
+    if expected_sha:
+        actual = sha256_file(ota_path).lower()
+        if actual != expected_sha:
+            ota_path.unlink(missing_ok=True)
+            raise ops.OperationError(f"SHA-256 mismatch for {ota_name}: expected {expected_sha}, got {actual}")
+        log(f"SHA-256 verified for {ota_name}: {actual}")
+    inspect_ota_zip(ota_path)
+    return ota_path
+
